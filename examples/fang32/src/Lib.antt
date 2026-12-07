@@ -1,0 +1,53 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from native.Decide use dec_lt, ℕ_discrete
+from native.List use Perm-length-eq, length
+from std.Bool use Bool, decide, decide_iff, true
+from std.HLevel use ×_discrete
+from std.List use
+    List, List-discrete, Mem, Nodup, Perm, decidable_b_all, decidable_perm, map, nodup_decidable
+use std.List.Perm
+from std.Logic use ◌↔◌
+use std.Logic.Dec
+from std.Path use subst, ◌≡◌
+
+abbrev pub Payment : Type 0
+Payment = List ℕ × ℕ
+
+abbrev pub recipient : Payment → List ℕ
+recipient p = p.0
+
+abbrev pub InRange : Payment → Type 0
+InRange p = (length p.0 ≡ 32) × (((b : ℕ) → Mem b p.0 → b < 256) × (p.1 < 2 ^ 64))
+
+abbrev pub Valid : List Payment → Type 0
+Valid xs = (0 < length xs) × (Nodup (map recipient xs) × ((p : Payment) → Mem p xs → InRange p))
+
+in_range : (p : Payment) → Dec (InRange p)
+in_range p =
+    Dec.and (ℕ_discrete (length p.0) 32)
+      (Dec.and (decidable_b_all {p = λ b. b < 256} (λ b. dec_lt b 256) p.0) (dec_lt p.1 (2 ^ 64)))
+
+valid : (xs : List Payment) → Dec (Valid xs)
+valid xs = Dec.and (dec_lt 0 (length xs)) (
+    Dec.and (nodup_decidable (List-discrete ℕ_discrete) (map recipient xs))
+      (decidable_b_all {p = InRange} in_range xs))
+
+check : (xs ys : List Payment) → Dec (Valid xs × Perm xs ys)
+check xs ys =
+    Dec.and (valid xs) (decidable_perm (×_discrete (List-discrete ℕ_discrete) ℕ_discrete) xs ys)
+
+pub matches : List Payment → List Payment → Bool
+matches xs ys = decide (check xs ys)
+
+valid_perm : {xs ys : List Payment} → Perm xs ys → Valid xs → Valid ys
+valid_perm perm (nonempty, (unique, bounds)) = (subst (λ n. 0 < n) (Perm-length-eq perm) nonempty,
+    (Perm.nodup (Perm.map recipient perm) unique,
+    λ p found. bounds p ((Perm.mem_iff perm).1 found)))
+
+pub matches_iff :
+    (xs ys : List Payment) → (matches xs ys ≡ true) ↔ (Valid xs × Valid ys × Perm xs ys)
+unfolding matches
+matches_iff xs ys =
+    let (forward, backward) = decide_iff (check xs ys) in
+    (λ accepted. let (ok, perm) = forward accepted in (ok, valid_perm perm ok, perm),
+      λ h. backward (h.0, h.2))
